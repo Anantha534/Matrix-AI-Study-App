@@ -1,0 +1,45 @@
+from typing import List
+
+from pydantic import AnyHttpUrl
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AppSettings(BaseSettings):
+    GEMINI_API_KEY: str
+    SUPABASE_URL: AnyHttpUrl
+    SUPABASE_KEY: str
+    SUPABASE_SERVICE_ROLE_KEY: str | None = None
+    JWT_SECRET_KEY: str
+    JWT_ALGORITHM: str = 'HS256'
+    JWT_EXPIRE_MINUTES: int = 60
+    APP_ENV: str = 'development'
+    ALLOWED_ORIGINS: str = 'http://localhost:3000,http://localhost:5173'
+    TRUSTED_HOSTS: str = 'localhost,127.0.0.1,testserver'
+    FORCE_HTTPS: bool = False
+
+    model_config = SettingsConfigDict(
+        env_file='.env',
+        env_file_encoding='utf-8'
+    )
+
+
+settings = AppSettings()
+
+
+GEMINI_API_KEY = settings.GEMINI_API_KEY
+SUPABASE_URL = str(settings.SUPABASE_URL)
+SUPABASE_KEY = settings.SUPABASE_KEY
+SUPABASE_SERVICE_ROLE_KEY = settings.SUPABASE_SERVICE_ROLE_KEY
+JWT_SECRET_KEY = settings.JWT_SECRET_KEY
+JWT_ALGORITHM = settings.JWT_ALGORITHM
+JWT_EXPIRE_MINUTES = settings.JWT_EXPIRE_MINUTES
+def _coerce_list(value):
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(',') if item.strip()]
+    return value
+
+
+APP_ENV = settings.APP_ENV
+ALLOWED_ORIGINS = _coerce_list(settings.ALLOWED_ORIGINS)
+TRUSTED_HOSTS = _coerce_list(settings.TRUSTED_HOSTS)
+FORCE_HTTPS = settings.FORCE_HTTPS

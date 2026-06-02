@@ -1,0 +1,88 @@
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+  --bg-primary: #0A0E1A;
+  --bg-secondary: #111827;
+
+  --surface: rgba(17, 24, 39, 0.72);
+
+  --primary: #7C3AED;
+  --cyan: #06B6D4;
+  --amber: #F59E0B;
+
+  --text-primary: #F9FAFB;
+  --text-secondary: #94A3B8;
+
+  --border: rgba(255,255,255,0.08);
+}
+
+body {
+  margin: 0;
+  padding: 0;
+
+  background: radial-gradient(
+      circle at top,
+      rgba(124,58,237,0.18),
+      transparent 35%
+    ),
+    var(--bg-primary);
+
+  color: var(--text-primary);
+
+  font-family: 'DM Sans', sans-serif;
+
+  overflow-x: hidden;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+h1,h2,h3,h4,h5,h6 {
+  font-family: 'Syne', sans-serif;
+}
+
+code {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.glass {
+  background: var(--surface);
+
+  backdrop-filter: blur(20px);
+
+  border: 1px solid var(--border);
+
+  box-shadow:
+    0 0 20px rgba(124,58,237,0.15);
+}
+
+.gradient-border {
+  position: relative;
+}
+
+.gradient-border::before {
+  content: "";
+
+  position: absolute;
+
+  inset: 0;
+
+  border-radius: inherit;
+
+  padding: 1px;
+
+  background: linear-gradient(
+    135deg,
+    var(--primary),
+    var(--cyan)
+  );
+
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+
+  -webkit-mask-composite: xor;
+
+  mask-composite: exclude;
+}
