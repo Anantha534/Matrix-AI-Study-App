@@ -279,6 +279,17 @@ class AuthFlowEndToEndTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 503)
         self.assertIn("database", resp.json()["detail"].lower())
 
+    def test_supabase_diagnostics_dns_failure(self):
+        import socket
+        with patch("app.db.supabase.socket.getaddrinfo", side_effect=socket.gaierror(11001, "getaddrinfo failed")):
+            resp = client.get("/api/v1/test/db/diagnostics")
+        self.assertEqual(resp.status_code, 503)
+        detail = resp.json()["detail"]
+        self.assertFalse(detail["connected"])
+        self.assertFalse(detail["dns_resolved"])
+        self.assertEqual(detail["error_type"], "dns_resolution_failed")
+        self.assertNotIn("dummy", str(detail))
+
 
 if __name__ == "__main__":
     unittest.main()

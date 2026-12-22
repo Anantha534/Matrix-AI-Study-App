@@ -1,5 +1,8 @@
+from pathlib import Path
 from pydantic import AnyHttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / '.env'
 
 
 class AppSettings(BaseSettings):
@@ -26,7 +29,7 @@ class AppSettings(BaseSettings):
     SMTP_USE_TLS: bool = True
 
     model_config = SettingsConfigDict(
-        env_file='.env',
+        env_file=str(_BACKEND_ENV_FILE),
         env_file_encoding='utf-8'
     )
 

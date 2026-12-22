@@ -45,9 +45,11 @@ def _is_connection_error(exc: Exception) -> bool:
         token in message
         for token in (
             "getaddrinfo failed",
+            "gaierror",
             "connecterror",
             "connection refused",
             "name or service not known",
+            "temporary failure in name resolution",
             "timed out",
             "network is unreachable",
         )

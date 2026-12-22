@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from app.db.supabase import supabase
+from app.db.supabase import check_supabase_connection, supabase
 
 router = APIRouter(prefix="/test", tags=["Health"])
 
@@ -14,3 +14,10 @@ def test_db():
         return {"status": "success", "message": "Supabase connected 🚀"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Supabase connection failed: {str(e)}")
+
+@router.get("/db/diagnostics")
+def test_db_diagnostics():
+    result = check_supabase_connection(supabase)
+    if not result["connected"]:
+        raise HTTPException(status_code=503, detail=result)
+    return result
