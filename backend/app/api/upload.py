@@ -48,6 +48,9 @@ async def upload_pdf(
             user_id=current_user_id,
             filename=filename,
             document_id=document_id,
+            file_size=metadata.get("size_mb"),
+            total_pages=metadata.get("total_pages"),
+            total_chunks=stored_chunks,
         )
 
         return {

@@ -1,3 +1,5 @@
+import uuid
+
 from app.models.auth_models import  (
     SignupRequest,
     LoginRequest,
@@ -33,6 +35,7 @@ async def signup_user(data: SignupRequest) -> UserResponse:
 
     # 3. Insert user
     response = supabase.table("users").insert({
+        "id":       str(uuid.uuid4()),
         "name":     data.name,
         "email":    data.email,
         "password": hashed,

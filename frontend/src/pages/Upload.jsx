@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { motion } from "framer-motion";
-import axios from "axios";
+import API from "../services/api";
 
 const PDFUpload = () => {
   const [file, setFile]                 = useState(null);
@@ -46,17 +46,7 @@ const PDFUpload = () => {
       const formData = new FormData();
       formData.append("file", file, file.name);
 
-      const token = localStorage.getItem("token");
-
-      const response = await axios.post(
-        "http://localhost:8000/api/v1/upload/pdf",
-        formData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
+      const response = await API.post("/upload/pdf", formData);
 
       setUploadedFiles((prev) => [
         ...prev,

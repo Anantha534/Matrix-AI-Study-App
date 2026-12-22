@@ -1,13 +1,17 @@
 from pydantic import BaseModel
 from datetime import datetime
+from typing import Optional
 
 
 class DocumentResponse(BaseModel):
 
-    id: str
+    id: str | int
     user_id: str
     filename: str
     document_id: str
+    file_size: Optional[float] = None
+    total_pages: Optional[int] = None
+    total_chunks: Optional[int] = None
     uploaded_at: datetime
 
 

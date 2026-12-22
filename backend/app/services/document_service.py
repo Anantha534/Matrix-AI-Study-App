@@ -23,6 +23,12 @@ def save_document_metadata(
         "document_id": document_id,
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
     }
+    if file_size is not None:
+        payload["file_size"] = file_size
+    if total_pages is not None:
+        payload["total_pages"] = total_pages
+    if total_chunks is not None:
+        payload["total_chunks"] = total_chunks
 
     response = supabase.table("documents").insert(payload).execute()
 

@@ -1,23 +1,49 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import ReactMarkdown from "react-markdown";
 import API from "../services/api";
+
+function parseFlashcard(card) {
+  if (typeof card !== "string") return { question: String(card), answer: "" };
+  const parts = card.split("|");
+  if (parts.length >= 2) {
+    return {
+      question: parts[0].replace(/^Q:\s*/i, "").trim(),
+      answer: parts.slice(1).join("|").replace(/^A:\s*/i, "").trim(),
+    };
+  }
+  return { question: card.trim(), answer: "" };
+}
 
 export default function Notes() {
   const [documents, setDocuments] = useState([]);
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState("Summary");
+  const [topic, setTopic] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState("");
+  const [notesByDoc, setNotesByDoc] = useState({});
+  const [flippedCards, setFlippedCards] = useState({});
 
   useEffect(() => {
     fetchDocuments();
   }, []);
 
+  const getDocKey = (doc) => doc?.document_id || doc?.id;
+
   const fetchDocuments = async () => {
     try {
       setLoading(true);
       const response = await API.get("/documents/");
-      setDocuments(response.data.documents || []);
-    } catch (error) {
-      console.error("Failed to fetch documents:", error);
+      const docs = response.data.documents || [];
+      setDocuments(docs);
+      if (docs.length > 0) {
+        setSelectedDoc((prev) => prev || docs[0]);
+      }
+    } catch (err) {
+      console.error("Failed to fetch documents:", err);
+      setError(err.response?.data?.detail || "Failed to load your documents.");
     } finally {
       setLoading(false);
     }
@@ -26,12 +52,44 @@ export default function Notes() {
   const deleteDocument = async (docId) => {
     try {
       await API.delete(`/documents/${docId}`);
-      setDocuments(documents.filter((d) => d.id !== docId));
+      setDocuments((prev) => prev.filter((d) => getDocKey(d) !== docId));
       setSelectedDoc(null);
-    } catch (error) {
-      console.error("Failed to delete document:", error);
+      setError("");
+    } catch (err) {
+      console.error("Failed to delete document:", err);
+      setError(err.response?.data?.detail || "Failed to delete document.");
     }
   };
+
+  const handleGenerateNotes = async () => {
+    if (!selectedDoc || generating) return;
+    const docId = getDocKey(selectedDoc);
+    setGenerating(true);
+    setError("");
+    setFlippedCards({});
+
+    try {
+      const payload = { document_id: docId };
+      if (topic.trim()) payload.topic = topic.trim();
+
+      const response = await API.post("/notes/generate", payload);
+      setNotesByDoc((prev) => ({
+        ...prev,
+        [docId]: {
+          summary: response.data.summary || "",
+          flashcards: response.data.flashcards || [],
+        },
+      }));
+    } catch (err) {
+      console.error("Notes generation error:", err);
+      setError(err.response?.data?.detail || err.message || "Failed to generate smart notes.");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const activeDocId = getDocKey(selectedDoc);
+  const currentNotes = activeDocId ? notesByDoc[activeDocId] : null;
 
   return (
     <motion.div
@@ -63,8 +121,7 @@ export default function Notes() {
           fontWeight: "700",
           color: "#67E8F9",
           letterSpacing: "2px",
-          marginBottom: "20px",
-          margin: 0,
+          margin: "0 0 20px",
         }}>
           YOUR DOCUMENTS
         </h2>
@@ -80,36 +137,43 @@ export default function Notes() {
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              {documents.map((doc) => (
-                <motion.button
-                  key={doc.id}
-                  whileHover={{ x: 4 }}
-                  onClick={() => setSelectedDoc(doc)}
-                  style={{
-                    padding: "14px 16px",
-                    background: selectedDoc?.id === doc.id
-                      ? "linear-gradient(135deg, #8B5CF6, #7C3AED)"
-                      : "rgba(255, 255, 255, 0.05)",
-                    border: selectedDoc?.id === doc.id
-                      ? "1px solid rgba(139, 92, 246, 0.4)"
-                      : "1px solid rgba(255, 255, 255, 0.08)",
-                    borderRadius: "12px",
-                    color: "white",
-                    textAlign: "left",
-                    cursor: "pointer",
-                    fontSize: "13px",
-                    fontWeight: "600",
-                    transition: "all 0.2s",
-                  }}
-                >
-                  <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    📄 {doc.filename}
-                  </div>
-                  <div style={{ fontSize: "11px", color: "#64748B", marginTop: "4px" }}>
-                    {doc.pages || 1} pages
-                  </div>
-                </motion.button>
-              ))}
+              {documents.map((doc) => {
+                const docKey = getDocKey(doc);
+                const isSelected = activeDocId === docKey;
+                return (
+                  <motion.button
+                    key={docKey}
+                    whileHover={{ x: 4 }}
+                    onClick={() => {
+                      setSelectedDoc(doc);
+                      setError("");
+                    }}
+                    style={{
+                      padding: "14px 16px",
+                      background: isSelected
+                        ? "linear-gradient(135deg, #8B5CF6, #7C3AED)"
+                        : "rgba(255, 255, 255, 0.05)",
+                      border: isSelected
+                        ? "1px solid rgba(139, 92, 246, 0.4)"
+                        : "1px solid rgba(255, 255, 255, 0.08)",
+                      borderRadius: "12px",
+                      color: "white",
+                      textAlign: "left",
+                      cursor: "pointer",
+                      fontSize: "13px",
+                      fontWeight: "600",
+                      transition: "all 0.2s",
+                    }}
+                  >
+                    <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      📄 {doc.filename}
+                    </div>
+                    <div style={{ fontSize: "11px", color: isSelected ? "#E2E8F0" : "#64748B", marginTop: "4px" }}>
+                      {doc.total_pages || doc.pages || 1} pages
+                    </div>
+                  </motion.button>
+                );
+              })}
             </div>
           )}
         </AnimatePresence>
@@ -121,7 +185,7 @@ export default function Notes() {
           <motion.div
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
-            key={selectedDoc.id}
+            key={activeDocId}
             style={{
               background: "rgba(5, 8, 30, 0.6)",
               border: "1px solid rgba(103, 232, 249, 0.15)",
@@ -131,24 +195,20 @@ export default function Notes() {
             }}
           >
             {/* HEADER */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", marginBottom: "32px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", marginBottom: "24px", gap: "16px" }}>
               <div>
-                <h1 style={{
-                  fontSize: "28px",
-                  fontWeight: "900",
-                  margin: "0 0 8px",
-                  color: "#fff",
-                }}>
+                <h1 style={{ fontSize: "28px", fontWeight: "900", margin: "0 0 8px", color: "#fff" }}>
                   {selectedDoc.filename}
                 </h1>
                 <p style={{ color: "#64748B", margin: 0, fontSize: "14px" }}>
-                  {selectedDoc.pages || 1} pages • Uploaded recently
+                  {selectedDoc.total_pages || selectedDoc.pages || 1} pages
+                  {selectedDoc.total_chunks ? ` • ${selectedDoc.total_chunks} indexed chunks` : ""}
                 </p>
               </div>
               <motion.button
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                onClick={() => deleteDocument(selectedDoc.id)}
+                onClick={() => deleteDocument(activeDocId)}
                 style={{
                   padding: "10px 18px",
                   background: "rgba(239, 68, 68, 0.15)",
@@ -164,75 +224,162 @@ export default function Notes() {
               </motion.button>
             </div>
 
+            {/* GENERATOR CONTROLS */}
+            <div style={{ display: "flex", gap: "12px", marginBottom: "24px", flexWrap: "wrap" }}>
+              <input
+                type="text"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="Optional focus topic (e.g., Chapter 2, Newton's Laws)..."
+                style={{
+                  flex: 1,
+                  minWidth: "240px",
+                  padding: "12px 16px",
+                  background: "rgba(255, 255, 255, 0.05)",
+                  border: "1px solid rgba(255, 255, 255, 0.1)",
+                  borderRadius: "10px",
+                  color: "#fff",
+                  fontSize: "14px",
+                  outline: "none",
+                }}
+              />
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={handleGenerateNotes}
+                disabled={generating}
+                style={{
+                  padding: "12px 24px",
+                  background: generating
+                    ? "rgba(139, 92, 246, 0.35)"
+                    : "linear-gradient(90deg, #8B5CF6, #67E8F9)",
+                  border: "none",
+                  borderRadius: "10px",
+                  color: generating ? "#94A3B8" : "#000",
+                  fontSize: "14px",
+                  fontWeight: "800",
+                  cursor: generating ? "not-allowed" : "pointer",
+                }}
+              >
+                {generating ? "Generating..." : "✨ Generate Smart Notes"}
+              </motion.button>
+            </div>
+
+            {error && (
+              <div style={{
+                marginBottom: "20px",
+                padding: "12px 16px",
+                borderRadius: "10px",
+                background: "rgba(239, 68, 68, 0.12)",
+                border: "1px solid rgba(239, 68, 68, 0.35)",
+                color: "#FCA5A5",
+                fontSize: "14px",
+              }}>
+                {error}
+              </div>
+            )}
+
             {/* TABS */}
             <div style={{ display: "flex", gap: "12px", marginBottom: "24px", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: "12px" }}>
               {["Summary", "Flashcards"].map((tab) => (
                 <button
                   key={tab}
+                  onClick={() => setActiveTab(tab)}
                   style={{
                     padding: "8px 16px",
                     background: "transparent",
                     border: "none",
-                    color: "#67E8F9",
+                    color: activeTab === tab ? "#67E8F9" : "#64748B",
                     fontSize: "13px",
                     fontWeight: "700",
                     cursor: "pointer",
-                    borderBottom: tab === "Summary" ? "2px solid #67E8F9" : "none",
+                    borderBottom: activeTab === tab ? "2px solid #67E8F9" : "2px solid transparent",
                   }}
                 >
                   {tab}
+                  {tab === "Flashcards" && currentNotes?.flashcards?.length
+                    ? ` (${currentNotes.flashcards.length})`
+                    : ""}
                 </button>
               ))}
             </div>
 
-            {/* SUMMARY CONTENT */}
-            <div style={{ marginBottom: "24px" }}>
-              <h3 style={{ fontSize: "16px", fontWeight: "700", marginBottom: "16px", color: "#fff" }}>
-                📌 Key Summary
-              </h3>
-              <p style={{
-                color: "#CBD5E1",
-                lineHeight: "1.8",
-                fontSize: "14px",
+            {!currentNotes ? (
+              <div style={{
+                padding: "40px 24px",
+                textAlign: "center",
+                borderRadius: "14px",
+                border: "1px dashed rgba(103, 232, 249, 0.2)",
+                color: "#94A3B8",
               }}>
-                This document contains important study material. The AI has processed and summarized the content. 
-                Key topics include:
-              </p>
-              <ul style={{ color: "#CBD5E1", lineHeight: "1.8", fontSize: "14px", marginTop: "12px", paddingLeft: "20px" }}>
-                <li>Main concept 1</li>
-                <li>Main concept 2</li>
-                <li>Main concept 3</li>
-              </ul>
-            </div>
-
-            {/* FLASHCARDS PREVIEW */}
-            <div>
-              <h3 style={{ fontSize: "16px", fontWeight: "700", marginBottom: "16px", color: "#fff" }}>
-                🎴 Generated Flashcards
-              </h3>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "16px" }}>
-                {[1, 2, 3, 4].map((i) => (
-                  <motion.div
-                    key={i}
-                    whileHover={{ y: -4 }}
-                    style={{
-                      padding: "20px",
-                      background: "rgba(139, 92, 246, 0.1)",
-                      border: "1px solid rgba(139, 92, 246, 0.2)",
-                      borderRadius: "12px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <div style={{ fontSize: "13px", fontWeight: "600", color: "#8B5CF6", marginBottom: "8px" }}>
-                      Q{i}
-                    </div>
-                    <p style={{ fontSize: "14px", color: "#CBD5E1", margin: 0, minHeight: "40px" }}>
-                      What is important concept {i}?
-                    </p>
-                  </motion.div>
-                ))}
+                Click <strong style={{ color: "#67E8F9" }}>Generate Smart Notes</strong> to synthesize a grounded summary and study flashcards from this PDF.
               </div>
-            </div>
+            ) : activeTab === "Summary" ? (
+              <div style={{ color: "#CBD5E1", lineHeight: "1.8", fontSize: "15px" }}>
+                <ReactMarkdown
+                  components={{
+                    h1: ({ children }) => <h2 style={{ color: "#67E8F9", marginTop: "20px" }}>{children}</h2>,
+                    h2: ({ children }) => <h3 style={{ color: "#67E8F9", marginTop: "18px" }}>{children}</h3>,
+                    h3: ({ children }) => <h4 style={{ color: "#C4B5FD", marginTop: "14px" }}>{children}</h4>,
+                    strong: ({ children }) => <strong style={{ color: "#fff" }}>{children}</strong>,
+                    code: ({ children }) => (
+                      <code style={{
+                        background: "rgba(0,0,0,0.4)",
+                        padding: "2px 6px",
+                        borderRadius: "4px",
+                        color: "#A3E635",
+                      }}>
+                        {children}
+                      </code>
+                    ),
+                  }}
+                >
+                  {currentNotes.summary}
+                </ReactMarkdown>
+              </div>
+            ) : (
+              <div>
+                <p style={{ color: "#64748B", fontSize: "13px", marginTop: 0, marginBottom: "16px" }}>
+                  Click any flashcard to flip between question and answer.
+                </p>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "16px" }}>
+                  {currentNotes.flashcards.map((rawCard, i) => {
+                    const card = parseFlashcard(rawCard);
+                    const isFlipped = Boolean(flippedCards[i]);
+                    return (
+                      <motion.div
+                        key={i}
+                        whileHover={{ y: -4 }}
+                        onClick={() => setFlippedCards((prev) => ({ ...prev, [i]: !prev[i] }))}
+                        style={{
+                          padding: "20px",
+                          background: isFlipped ? "rgba(103, 232, 249, 0.12)" : "rgba(139, 92, 246, 0.12)",
+                          border: isFlipped
+                            ? "1px solid rgba(103, 232, 249, 0.35)"
+                            : "1px solid rgba(139, 92, 246, 0.28)",
+                          borderRadius: "12px",
+                          cursor: "pointer",
+                          minHeight: "120px",
+                        }}
+                      >
+                        <div style={{
+                          fontSize: "12px",
+                          fontWeight: "700",
+                          color: isFlipped ? "#67E8F9" : "#A78BFA",
+                          marginBottom: "8px",
+                          letterSpacing: "1px",
+                        }}>
+                          {isFlipped ? `ANSWER ${i + 1}` : `QUESTION ${i + 1}`}
+                        </div>
+                        <p style={{ fontSize: "14px", color: "#E2E8F0", margin: 0, lineHeight: "1.6" }}>
+                          {isFlipped ? (card.answer || card.question) : card.question}
+                        </p>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </motion.div>
         ) : (
           <div style={{
@@ -250,7 +397,7 @@ export default function Notes() {
               No document selected
             </h2>
             <p style={{ color: "#64748B", fontSize: "14px", margin: 0 }}>
-              Upload a PDF or select a document to view notes and flashcards
+              Upload a PDF or select a document to generate notes and flashcards
             </p>
           </div>
         )}

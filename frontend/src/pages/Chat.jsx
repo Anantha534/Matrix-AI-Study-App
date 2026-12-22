@@ -12,11 +12,19 @@ export default function Chat() {
   ]);
   const [question, setQuestion] = useState("");
   const [loading, setLoading]   = useState(false);
+  const [documents, setDocuments] = useState([]);
+  const [selectedDocId, setSelectedDocId] = useState("");
   const messagesEndRef           = useRef(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    API.get("/documents/")
+      .then((res) => setDocuments(res.data.documents || []))
+      .catch(() => {});
+  }, []);
 
   const askAI = async () => {
     if (!question.trim() || loading) return;
@@ -27,7 +35,9 @@ export default function Chat() {
     setLoading(true);
 
     try {
-      const response = await API.post("/chat/ask", { question: userMsg.text });
+      const payload = { question: userMsg.text };
+      if (selectedDocId) payload.document_id = selectedDocId;
+      const response = await API.post("/chat/ask", payload);
       const aiMsg = {
         id:   Date.now() + 1,
         type: "ai",
@@ -57,18 +67,44 @@ export default function Chat() {
       padding: "32px", boxSizing: "border-box",
     }}>
       {/* HEADER */}
-      <div style={{ marginBottom: "24px", flexShrink: 0 }}>
-        <h1 style={{
-          fontSize: "32px", fontWeight: "900",
-          background: "linear-gradient(90deg, #67E8F9, #8B5CF6)",
-          WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-          margin: "0 0 6px",
-        }}>
-          Matrix AI Tutor 🧠
-        </h1>
-        <p style={{ color: "#64748B", fontSize: "14px", margin: 0 }}>
-          Ask any question and get instant explanations
-        </p>
+      <div style={{ marginBottom: "24px", flexShrink: 0, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
+        <div>
+          <h1 style={{
+            fontSize: "32px", fontWeight: "900",
+            background: "linear-gradient(90deg, #67E8F9, #8B5CF6)",
+            WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
+            margin: "0 0 6px",
+          }}>
+            Matrix AI Tutor 🧠
+          </h1>
+          <p style={{ color: "#64748B", fontSize: "14px", margin: 0 }}>
+            Ask any question and get instant explanations
+          </p>
+        </div>
+        {documents.length > 0 && (
+          <select
+            value={selectedDocId}
+            onChange={(e) => setSelectedDocId(e.target.value)}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              background: "rgba(15, 23, 42, 0.9)",
+              border: "1px solid rgba(103,232,249,0.25)",
+              color: "#fff",
+              fontSize: "13px",
+            }}
+          >
+            <option value="">All Documents / General</option>
+            {documents.map((doc) => {
+              const id = doc.document_id || doc.id;
+              return (
+                <option key={id} value={id}>
+                  {doc.filename}
+                </option>
+              );
+            })}
+          </select>
+        )}
       </div>
 
       {/* MESSAGES */}
