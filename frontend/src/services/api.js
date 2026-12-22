@@ -5,7 +5,67 @@ const API = axios.create({
   timeout: 60000,
 });
 
-// Auto-attach token
+const PUBLIC_AUTH_ENDPOINTS = [
+  "/auth/login",
+  "/auth/signup",
+  "/auth/forgot-password",
+  "/auth/verify-reset-token",
+  "/auth/reset-password",
+];
+
+const PUBLIC_AUTH_PAGES = [
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+];
+
+export function getApiErrorMessage(error, fallback = "Something went wrong. Please try again.") {
+  if (!error) return fallback;
+
+  if (error.code === "ECONNABORTED") {
+    return "Request timed out. Please check your connection and try again.";
+  }
+
+  if (!error.response) {
+    return "Unable to reach the server. Please make sure the backend is running and try again.";
+  }
+
+  const detail = error.response?.data?.detail;
+
+  if (typeof detail === "string" && detail.trim()) {
+    return detail.trim();
+  }
+
+  if (Array.isArray(detail) && detail.length > 0) {
+    const messages = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item?.msg) {
+          return String(item.msg).replace(/^Value error,\s*/i, "").trim();
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    if (messages.length > 0) {
+      return messages.join(" • ");
+    }
+  }
+
+  const status = error.response?.status;
+  if (status === 401) return "Invalid email or password.";
+  if (status === 403) return "You do not have permission to perform this action.";
+  if (status === 404) return "Requested resource was not found.";
+  if (status === 409) return "An account with this email already exists.";
+  if (status === 429) return "Too many requests. Please wait a moment and try again.";
+  if (status === 503) return "Service is temporarily unavailable. Please try again shortly.";
+  if (status >= 500) return "A server error occurred. Please try again later.";
+
+  return error.message || fallback;
+}
+
+// Auto-attach JWT bearer token
 API.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem("token");
@@ -17,15 +77,29 @@ API.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Handle response errors globally
+// Handle expired/unauthorized sessions cleanly without wiping auth form errors
 API.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const status = error.response?.status;
+    const requestUrl = error.config?.url || "";
+    const isPublicAuthRequest = PUBLIC_AUTH_ENDPOINTS.some((endpoint) =>
+      requestUrl.includes(endpoint)
+    );
+    const isOnPublicAuthPage = PUBLIC_AUTH_PAGES.some((page) =>
+      window.location.pathname.startsWith(page)
+    );
+
+    if (status === 401 && !isPublicAuthRequest) {
       localStorage.removeItem("token");
       localStorage.removeItem("user");
-      window.location.href = "/login";
+      window.dispatchEvent(new CustomEvent("auth:unauthorized"));
+
+      if (!isOnPublicAuthPage) {
+        window.history.replaceState(null, "", "/login");
+      }
     }
+
     return Promise.reject(error);
   }
 );

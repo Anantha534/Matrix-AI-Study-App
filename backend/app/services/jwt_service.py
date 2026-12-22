@@ -1,105 +1,104 @@
-from jose import jwt, JWTError
-
-from datetime import (
-    datetime,
-    timezone,
-    timedelta
-)
-
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from jose import JWTError, jwt
+
 from app.core.config import (
-    JWT_SECRET_KEY,
     JWT_ALGORITHM,
-    JWT_EXPIRE_MINUTES
+    JWT_EXPIRE_MINUTES,
+    JWT_SECRET_KEY,
+    PASSWORD_RESET_EXPIRE_MINUTES,
 )
 
+TOKEN_TYPE_ACCESS = "access"
+TOKEN_TYPE_PASSWORD_RESET = "password_reset"
 
-# ─────────────────────────────────────────────────────
-# Create JWT Token
-# ─────────────────────────────────────────────────────
 
 def create_access_token(
     user_id: str,
-    extra_claims: dict = {}
+    extra_claims: Optional[dict] = None,
 ) -> str:
-
-    now = datetime.now(
-        timezone.utc
-    )
-
-    expire = now + timedelta(
-        minutes=JWT_EXPIRE_MINUTES
-    )
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=JWT_EXPIRE_MINUTES)
 
     payload = {
-
         "sub": user_id,
-
+        "type": TOKEN_TYPE_ACCESS,
         "iat": now,
-
         "exp": expire,
-
-        **extra_claims,
+        **(extra_claims or {}),
     }
 
-    token = jwt.encode(
-        payload,
-        JWT_SECRET_KEY,
-        algorithm=JWT_ALGORITHM
-    )
-
-    return token
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
-# ─────────────────────────────────────────────────────
-# Verify JWT Token
-# ─────────────────────────────────────────────────────
-
-def verify_access_token(
-    token: str
-) -> Optional[str]:
-
+def verify_access_token(token: str) -> Optional[str]:
     try:
-
         payload = jwt.decode(
             token,
             JWT_SECRET_KEY,
-            algorithms=[JWT_ALGORITHM]
+            algorithms=[JWT_ALGORITHM],
         )
 
-        user_id: str = payload.get(
-            "sub"
-        )
+        # Prevent password-reset tokens from authenticating API requests
+        token_type = payload.get("type")
+        if token_type is not None and token_type != TOKEN_TYPE_ACCESS:
+            return None
 
+        user_id: Optional[str] = payload.get("sub")
         if not user_id:
             return None
 
         return user_id
-
     except JWTError:
-
         return None
 
 
-# ─────────────────────────────────────────────────────
-# Decode Token Without Verification
-# Debug / Inspection Only
-# ─────────────────────────────────────────────────────
+def create_password_reset_token(
+    user_id: str,
+    pwd_fingerprint: str,
+    expire_minutes: Optional[int] = None,
+) -> str:
+    now = datetime.now(timezone.utc)
+    minutes = expire_minutes if expire_minutes is not None else PASSWORD_RESET_EXPIRE_MINUTES
+    expire = now + timedelta(minutes=minutes)
 
-def decode_token_unverified(
-    token: str
-) -> dict:
+    payload = {
+        "sub": user_id,
+        "type": TOKEN_TYPE_PASSWORD_RESET,
+        "pwd": pwd_fingerprint,
+        "iat": now,
+        "exp": expire,
+    }
 
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+def verify_password_reset_token(token: str) -> Optional[dict]:
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET_KEY,
+            algorithms=[JWT_ALGORITHM],
+        )
+
+        if payload.get("type") != TOKEN_TYPE_PASSWORD_RESET:
+            return None
+
+        user_id = payload.get("sub")
+        pwd_fp = payload.get("pwd")
+        if not user_id or not pwd_fp:
+            return None
+
+        return {"user_id": user_id, "pwd": pwd_fp}
+    except JWTError:
+        return None
+
+
+def decode_token_unverified(token: str) -> dict:
     return jwt.decode(
-
         token,
-
         JWT_SECRET_KEY,
-
         algorithms=[JWT_ALGORITHM],
-
-        options={
-            "verify_signature": False
-        }
+        options={"verify_signature": False},
     )
