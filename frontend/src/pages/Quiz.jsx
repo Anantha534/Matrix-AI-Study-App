@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
-import API from "../services/api";
+import API, { AI_GENERATION_TIMEOUT_MS, getApiErrorMessage } from "../services/api";
 
 const SAMPLE_QUIZZES = [
   {
@@ -57,11 +57,13 @@ export default function Quiz() {
   const [difficulty, setDifficulty] = useState("medium");
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
+  const abortControllerRef = useRef(null);
 
   useEffect(() => {
     API.get("/documents/")
       .then((res) => setDocuments(res.data.documents || []))
       .catch((err) => console.error("Failed to fetch documents:", err));
+    return () => abortControllerRef.current?.abort();
   }, []);
 
   const handleGenerateQuiz = async () => {
@@ -72,6 +74,9 @@ export default function Quiz() {
 
     setGenerating(true);
     setError("");
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       const payload = {
         num_questions: Number(numQuestions),
@@ -80,7 +85,10 @@ export default function Quiz() {
       if (selectedDocId) payload.document_id = selectedDocId;
       if (topic.trim()) payload.topic = topic.trim();
 
-      const response = await API.post("/quiz/generate", payload);
+      const response = await API.post("/quiz/generate", payload, {
+        timeout: AI_GENERATION_TIMEOUT_MS,
+        signal: controller.signal,
+      });
       const rawQuestions = response.data.quiz || [];
       if (rawQuestions.length === 0) {
         setError("Quiz generator returned no questions. Try another topic or PDF.");
@@ -106,9 +114,12 @@ export default function Quiz() {
       setSelectedAnswers({});
       setShowResults(false);
     } catch (err) {
-      console.error("Quiz generation failed:", err);
-      setError(err.response?.data?.detail || err.message || "Failed to generate quiz.");
+      if (err.code !== "ERR_CANCELED") {
+        console.error("Quiz generation failed:", err);
+        setError(getApiErrorMessage(err, "Failed to generate quiz."));
+      }
     } finally {
+      abortControllerRef.current = null;
       setGenerating(false);
     }
   };

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
-import API from "../services/api";
+import API, { AI_CHAT_TIMEOUT_MS, getApiErrorMessage } from "../services/api";
 
 export default function Chat() {
   const [messages, setMessages] = useState([
@@ -15,6 +15,7 @@ export default function Chat() {
   const [documents, setDocuments] = useState([]);
   const [selectedDocId, setSelectedDocId] = useState("");
   const messagesEndRef           = useRef(null);
+  const abortControllerRef       = useRef(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -24,7 +25,12 @@ export default function Chat() {
     API.get("/documents/")
       .then((res) => setDocuments(res.data.documents || []))
       .catch(() => {});
+    return () => abortControllerRef.current?.abort();
   }, []);
+
+  const cancelRequest = () => {
+    abortControllerRef.current?.abort();
+  };
 
   const askAI = async () => {
     if (!question.trim() || loading) return;
@@ -34,10 +40,16 @@ export default function Chat() {
     setQuestion("");
     setLoading(true);
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       const payload = { question: userMsg.text };
       if (selectedDocId) payload.document_id = selectedDocId;
-      const response = await API.post("/chat/ask", payload);
+      const response = await API.post("/chat/ask", payload, {
+        timeout: AI_CHAT_TIMEOUT_MS,
+        signal: controller.signal,
+      });
       const aiMsg = {
         id:   Date.now() + 1,
         type: "ai",
@@ -51,10 +63,14 @@ export default function Chat() {
         {
           id:   Date.now() + 1,
           type: "ai",
-          text: `⚠️ Error: ${error.response?.data?.detail || error.message || "Backend connection failed"}`,
+          text:
+            error.code === "ERR_CANCELED"
+              ? "Request canceled."
+              : `⚠️ ${getApiErrorMessage(error, "Unable to get a response right now.")}`,
         },
       ]);
     } finally {
+      abortControllerRef.current = null;
       setLoading(false);
     }
   };
@@ -234,19 +250,24 @@ export default function Chat() {
         <motion.button
           whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.96 }}
-          onClick={askAI}
-          disabled={loading || !question.trim()}
+          onClick={loading ? cancelRequest : askAI}
+          disabled={!loading && !question.trim()}
           style={{
             padding: "13px 28px",
-            background: loading || !question.trim()
-              ? "rgba(139,92,246,0.35)"
-              : "linear-gradient(90deg, #8B5CF6, #67E8F9)",
-            border: "none", borderRadius: "12px",
-            color: "white", fontSize: "15px",
-            fontWeight: "700", cursor: loading ? "not-allowed" : "pointer",
+            background: loading
+              ? "rgba(239,68,68,0.22)"
+              : !question.trim()
+                ? "rgba(139,92,246,0.35)"
+                : "linear-gradient(90deg, #8B5CF6, #67E8F9)",
+            border: loading ? "1px solid rgba(248,113,113,0.45)" : "none",
+            borderRadius: "12px",
+            color: loading ? "#FCA5A5" : "white",
+            fontSize: "15px",
+            fontWeight: "700",
+            cursor: !loading && !question.trim() ? "not-allowed" : "pointer",
           }}
         >
-          {loading ? "⏳" : "Send →"}
+          {loading ? "Cancel" : "Send →"}
         </motion.button>
       </div>
     </div>

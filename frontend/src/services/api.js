@@ -1,8 +1,12 @@
 import axios from "axios";
 
+export const DEFAULT_TIMEOUT_MS = 30000;
+export const AI_CHAT_TIMEOUT_MS = 45000;
+export const AI_GENERATION_TIMEOUT_MS = 60000;
+
 const API = axios.create({
   baseURL: process.env.REACT_APP_API_URL || "http://localhost:8000/api/v1",
-  timeout: 60000,
+  timeout: DEFAULT_TIMEOUT_MS,
 });
 
 const PUBLIC_AUTH_ENDPOINTS = [
@@ -23,8 +27,12 @@ const PUBLIC_AUTH_PAGES = [
 export function getApiErrorMessage(error, fallback = "Something went wrong. Please try again.") {
   if (!error) return fallback;
 
+  if (error.code === "ERR_CANCELED") {
+    return "Request was canceled.";
+  }
+
   if (error.code === "ECONNABORTED") {
-    return "Request timed out. Please check your connection and try again.";
+    return "The request took too long to respond. Please try a shorter question/topic or try again.";
   }
 
   if (!error.response) {
@@ -60,6 +68,7 @@ export function getApiErrorMessage(error, fallback = "Something went wrong. Plea
   if (status === 409) return "An account with this email already exists.";
   if (status === 429) return "Too many requests. Please wait a moment and try again.";
   if (status === 503) return "Service is temporarily unavailable. Please try again shortly.";
+  if (status === 504) return "The AI service timed out. Please try again with a shorter prompt or topic.";
   if (status >= 500) return "A server error occurred. Please try again later.";
 
   return error.message || fallback;

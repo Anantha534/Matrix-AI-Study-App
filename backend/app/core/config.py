@@ -20,6 +20,11 @@ class AppSettings(BaseSettings):
     TRUSTED_HOSTS: str = 'localhost,127.0.0.1,testserver'
     FORCE_HTTPS: bool = False
 
+    # AI request timeout budgets (seconds)
+    AI_CHAT_TIMEOUT_SECONDS: int = 30
+    AI_GENERATION_TIMEOUT_SECONDS: int = 45
+    AI_MAX_CONTEXT_CHARS: int = 6000
+
     # Optional SMTP settings for real password-reset email delivery
     SMTP_HOST: str | None = None
     SMTP_PORT: int = 587
@@ -56,6 +61,10 @@ FRONTEND_URL = settings.FRONTEND_URL
 ALLOWED_ORIGINS = _coerce_list(settings.ALLOWED_ORIGINS)
 TRUSTED_HOSTS = _coerce_list(settings.TRUSTED_HOSTS)
 FORCE_HTTPS = settings.FORCE_HTTPS
+
+AI_CHAT_TIMEOUT_SECONDS = settings.AI_CHAT_TIMEOUT_SECONDS
+AI_GENERATION_TIMEOUT_SECONDS = settings.AI_GENERATION_TIMEOUT_SECONDS
+AI_MAX_CONTEXT_CHARS = settings.AI_MAX_CONTEXT_CHARS
 
 SMTP_HOST = settings.SMTP_HOST
 SMTP_PORT = settings.SMTP_PORT

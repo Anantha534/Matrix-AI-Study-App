@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
-import API from "../services/api";
+import API, { AI_GENERATION_TIMEOUT_MS, getApiErrorMessage } from "../services/api";
 
 function parseFlashcard(card) {
   if (typeof card !== "string") return { question: String(card), answer: "" };
@@ -25,9 +25,11 @@ export default function Notes() {
   const [error, setError] = useState("");
   const [notesByDoc, setNotesByDoc] = useState({});
   const [flippedCards, setFlippedCards] = useState({});
+  const abortControllerRef = useRef(null);
 
   useEffect(() => {
     fetchDocuments();
+    return () => abortControllerRef.current?.abort();
   }, []);
 
   const getDocKey = (doc) => doc?.document_id || doc?.id;
@@ -68,11 +70,17 @@ export default function Notes() {
     setError("");
     setFlippedCards({});
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       const payload = { document_id: docId };
       if (topic.trim()) payload.topic = topic.trim();
 
-      const response = await API.post("/notes/generate", payload);
+      const response = await API.post("/notes/generate", payload, {
+        timeout: AI_GENERATION_TIMEOUT_MS,
+        signal: controller.signal,
+      });
       setNotesByDoc((prev) => ({
         ...prev,
         [docId]: {
@@ -81,9 +89,12 @@ export default function Notes() {
         },
       }));
     } catch (err) {
-      console.error("Notes generation error:", err);
-      setError(err.response?.data?.detail || err.message || "Failed to generate smart notes.");
+      if (err.code !== "ERR_CANCELED") {
+        console.error("Notes generation error:", err);
+        setError(getApiErrorMessage(err, "Failed to generate smart notes."));
+      }
     } finally {
+      abortControllerRef.current = null;
       setGenerating(false);
     }
   };

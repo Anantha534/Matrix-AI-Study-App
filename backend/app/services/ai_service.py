@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -6,32 +7,62 @@ from typing import AsyncGenerator, Optional
 
 import google.generativeai as genai
 
-from app.core.config import GEMINI_API_KEY
+from app.core.config import (
+    AI_CHAT_TIMEOUT_SECONDS,
+    AI_GENERATION_TIMEOUT_SECONDS,
+    AI_MAX_CONTEXT_CHARS,
+    GEMINI_API_KEY,
+)
 from app.services.rag_service import get_document_chunks, retrieve_relevant_chunks
 
 logger = logging.getLogger(__name__)
 
-# Configure Gemini
+# Configure Gemini once
 genai.configure(api_key=GEMINI_API_KEY)
 
-# Load models
 gemini_models = [
     "gemini-2.5-flash",
     "gemini-2.0-flash",
 ]
-MODELS = {
-    model_name: genai.GenerativeModel(model_name)
-    for model_name in gemini_models
-}
+MODELS: dict[str, genai.GenerativeModel] = {}
+
+
+def _get_model(model_name: str) -> genai.GenerativeModel:
+    model = MODELS.get(model_name)
+    if model is None:
+        model = genai.GenerativeModel(model_name)
+        MODELS[model_name] = model
+    return model
+
 
 TEMPERATURE = 0.3
 MAX_TOKENS = 800
 STRUCTURED_MAX_TOKENS = 2048
 
 
-def _is_quota_error(exception: Exception) -> bool:
+def _is_retryable_ai_error(exception: Exception) -> bool:
+    if isinstance(exception, (asyncio.TimeoutError, TimeoutError)):
+        return True
     message = str(exception).lower()
-    return "quota" in message or "rate limit" in message or "429" in message
+    return any(
+        token in message
+        for token in ("quota", "rate limit", "429", "503", "deadline", "timed out", "timeout", "unavailable")
+    )
+
+
+def _truncate_context(chunks: list[str], max_chars: int = AI_MAX_CONTEXT_CHARS) -> str:
+    """Join chunks while bounding prompt context size to keep Gemini latency predictable."""
+    parts: list[str] = []
+    total = 0
+    for chunk in chunks:
+        if total + len(chunk) > max_chars:
+            remaining = max_chars - total
+            if remaining > 120:
+                parts.append(chunk[:remaining].rstrip() + "…")
+            break
+        parts.append(chunk)
+        total += len(chunk) + 2
+    return "\n\n".join(parts)
 
 
 def _parse_json_response(raw_text: str) -> dict:
@@ -50,44 +81,74 @@ def _parse_json_response(raw_text: str) -> dict:
         raise ValueError("AI response was not valid JSON")
 
 
-async def _generate_with_fallback(prompt: str, max_output_tokens: int = MAX_TOKENS):
+async def _generate_with_fallback(
+    prompt: str,
+    max_output_tokens: int = MAX_TOKENS,
+    timeout_seconds: int = AI_CHAT_TIMEOUT_SECONDS,
+    json_mode: bool = False,
+):
     last_exception = None
+    generation_config = {
+        "temperature": TEMPERATURE,
+        "max_output_tokens": max_output_tokens,
+    }
+    if json_mode:
+        generation_config["response_mime_type"] = "application/json"
 
     for model_name in gemini_models:
-        model = MODELS[model_name]
+        model = _get_model(model_name)
+        attempt_start = time.perf_counter()
         try:
-            logger.info("Generating content with Gemini model %s", model_name)
-            return await model.generate_content_async(
-                prompt,
-                generation_config={
-                    "temperature": TEMPERATURE,
-                    "max_output_tokens": max_output_tokens,
-                },
-                request_options={
-                    "timeout": 120,
-                },
+            response = await asyncio.wait_for(
+                model.generate_content_async(
+                    prompt,
+                    generation_config=generation_config,
+                    request_options={"timeout": timeout_seconds},
+                ),
+                timeout=timeout_seconds,
             )
+            logger.info(
+                "ai.gemini_ok | model=%s | elapsed_ms=%.1f | prompt_chars=%d | max_tokens=%d | json_mode=%s",
+                model_name,
+                (time.perf_counter() - attempt_start) * 1000,
+                len(prompt),
+                max_output_tokens,
+                json_mode,
+            )
+            return response
         except Exception as e:
             last_exception = e
-            if _is_quota_error(e) and model_name != gemini_models[-1]:
-                logger.warning(
-                    "Quota hit for model %s, falling back to next model: %s",
-                    model_name,
-                    gemini_models[gemini_models.index(model_name) + 1],
-                )
+            elapsed_ms = (time.perf_counter() - attempt_start) * 1000
+            retryable = _is_retryable_ai_error(e)
+            logger.warning(
+                "ai.gemini_error | model=%s | elapsed_ms=%.1f | error_type=%s | retryable=%s",
+                model_name,
+                elapsed_ms,
+                type(e).__name__,
+                retryable,
+            )
+            if retryable and model_name != gemini_models[-1]:
                 continue
+            if isinstance(e, (asyncio.TimeoutError, TimeoutError)):
+                raise TimeoutError(
+                    f"AI response timed out after {timeout_seconds}s. Please try again with a shorter prompt or topic."
+                ) from e
             raise
 
+    if isinstance(last_exception, (asyncio.TimeoutError, TimeoutError)):
+        raise TimeoutError(
+            f"AI response timed out after {timeout_seconds}s. Please try again shortly."
+        ) from last_exception
     raise last_exception
 
 
 def build_prompt(question: str, context_chunks: list[str]) -> str:
     if context_chunks:
-        context = "\n\n".join(context_chunks)
+        context = _truncate_context(context_chunks)
         return f"""
 You are Matrix AI — an intelligent study assistant.
 
-Use the uploaded document context to answer the user's question. If the answer is clearly present in the documents, rely on that material and cite it mentally.
+Use the uploaded document context to answer the user's question concisely.
 If the documents do not contain the answer, say that the uploaded document does not contain enough information to answer the question.
 Do not invent new details that are not in the provided document or in common knowledge.
 
@@ -102,7 +163,7 @@ QUESTION:
 You are Matrix AI — an intelligent study assistant.
 
 No uploaded document context is available for this question.
-Answer the user's question directly using your general knowledge.
+Answer the user's question directly and concisely using your general knowledge.
 If you are unsure, say you are unsure, but provide the best possible answer.
 
 QUESTION:
@@ -114,7 +175,7 @@ def _load_study_context(
     document_id: Optional[str] = None,
     topic: Optional[str] = None,
     user_id: Optional[str] = None,
-    limit: int = 12,
+    limit: int = 10,
 ) -> list[str]:
     if topic and topic.strip():
         chunks = retrieve_relevant_chunks(
@@ -144,26 +205,31 @@ async def ask_ai(
     conversation_id=None,
     **kwargs,
 ):
+    total_start = time.perf_counter()
     try:
-        start_time = time.perf_counter()
-
-        chunks = retrieve_relevant_chunks(
-            query=question,
-            document_id=document_id,
-            metadata_user_id=user_id,
+        rag_start = time.perf_counter()
+        chunks = await asyncio.to_thread(
+            retrieve_relevant_chunks,
+            question,
+            5,
+            document_id,
+            user_id,
         )
+        rag_ms = (time.perf_counter() - rag_start) * 1000
 
         prompt = build_prompt(question, chunks)
-        logger.debug("AI prompt: %s", prompt)
 
-        response = await _generate_with_fallback(prompt)
+        response = await _generate_with_fallback(
+            prompt,
+            max_output_tokens=MAX_TOKENS,
+            timeout_seconds=AI_CHAT_TIMEOUT_SECONDS,
+        )
 
-        elapsed = time.perf_counter() - start_time
         logger.info(
-            "AI response generated in %.2fs | chunks=%d | user_id=%s",
-            elapsed,
+            "ai.ask_completed | rag_ms=%.1f | total_ms=%.1f | chunks=%d",
+            rag_ms,
+            (time.perf_counter() - total_start) * 1000,
             len(chunks),
-            user_id,
         )
 
         return {
@@ -172,13 +238,19 @@ async def ask_ai(
             "sources_found": len(chunks),
         }
 
+    except TimeoutError:
+        logger.warning(
+            "ai.ask_timeout | total_ms=%.1f",
+            (time.perf_counter() - total_start) * 1000,
+        )
+        raise
     except Exception as e:
-        logger.exception("AI generation failed")
-        return {
-            "success": False,
-            "answer": f"AI generation failed: {str(e)}",
-            "sources_found": 0,
-        }
+        logger.warning(
+            "ai.ask_failed | total_ms=%.1f | error_type=%s",
+            (time.perf_counter() - total_start) * 1000,
+            type(e).__name__,
+        )
+        raise RuntimeError(f"AI generation failed: {type(e).__name__}") from e
 
 
 async def stream_ai_response(
@@ -206,11 +278,15 @@ async def generate_notes(
     user_id: Optional[str] = None,
 ) -> dict:
     """Generate structured smart notes (summary + flashcards) for a PDF or topic."""
-    chunks = _load_study_context(document_id=document_id, topic=topic, user_id=user_id)
+    total_start = time.perf_counter()
+    rag_start = time.perf_counter()
+    chunks = await asyncio.to_thread(_load_study_context, document_id, topic, user_id, 10)
+    rag_ms = (time.perf_counter() - rag_start) * 1000
+
     if not chunks and not (topic and topic.strip()):
         raise ValueError("No document context found. Please upload a PDF or provide a topic.")
 
-    context_block = "\n\n".join(chunks) if chunks else "No uploaded document context provided."
+    context_block = _truncate_context(chunks) if chunks else "No uploaded document context provided."
     focus_topic = topic.strip() if topic and topic.strip() else "Full document overview"
 
     prompt = f"""
@@ -237,7 +313,12 @@ Return ONLY valid JSON with this exact schema:
 Produce 6 to 8 high-value flashcards.
 """
 
-    response = await _generate_with_fallback(prompt, max_output_tokens=STRUCTURED_MAX_TOKENS)
+    response = await _generate_with_fallback(
+        prompt,
+        max_output_tokens=STRUCTURED_MAX_TOKENS,
+        timeout_seconds=AI_GENERATION_TIMEOUT_SECONDS,
+        json_mode=True,
+    )
     parsed = _parse_json_response(response.text)
 
     summary = str(parsed.get("summary", "")).strip()
@@ -246,6 +327,14 @@ Produce 6 to 8 high-value flashcards.
 
     if not summary:
         raise ValueError("Generated notes were missing a summary.")
+
+    logger.info(
+        "ai.notes_completed | rag_ms=%.1f | total_ms=%.1f | chunks=%d | flashcards=%d",
+        rag_ms,
+        (time.perf_counter() - total_start) * 1000,
+        len(chunks),
+        len(flashcards),
+    )
 
     return {
         "summary": summary,
@@ -261,6 +350,7 @@ async def generate_quiz(
     user_id: Optional[str] = None,
 ) -> dict:
     """Generate a multiple-choice quiz grounded in a PDF or focus topic."""
+    total_start = time.perf_counter()
     if not (1 <= num_questions <= 10):
         raise ValueError("num_questions must be between 1 and 10.")
 
@@ -268,11 +358,14 @@ async def generate_quiz(
     if difficulty_clean not in {"easy", "medium", "hard"}:
         difficulty_clean = "medium"
 
-    chunks = _load_study_context(document_id=document_id, topic=topic, user_id=user_id)
+    rag_start = time.perf_counter()
+    chunks = await asyncio.to_thread(_load_study_context, document_id, topic, user_id, 10)
+    rag_ms = (time.perf_counter() - rag_start) * 1000
+
     if not chunks and not (topic and topic.strip()):
         raise ValueError("No document context found. Please upload a PDF or provide a topic.")
 
-    context_block = "\n\n".join(chunks) if chunks else "No uploaded document context provided."
+    context_block = _truncate_context(chunks) if chunks else "No uploaded document context provided."
     focus_topic = topic.strip() if topic and topic.strip() else "Full document overview"
 
     prompt = f"""
@@ -301,7 +394,12 @@ Return ONLY valid JSON with this exact schema:
 }}
 """
 
-    response = await _generate_with_fallback(prompt, max_output_tokens=STRUCTURED_MAX_TOKENS)
+    response = await _generate_with_fallback(
+        prompt,
+        max_output_tokens=STRUCTURED_MAX_TOKENS,
+        timeout_seconds=AI_GENERATION_TIMEOUT_SECONDS,
+        json_mode=True,
+    )
     parsed = _parse_json_response(response.text)
 
     raw_quiz = parsed.get("quiz")
@@ -329,5 +427,13 @@ Return ONLY valid JSON with this exact schema:
 
     if not validated_quiz:
         raise ValueError("Generated quiz questions failed schema validation.")
+
+    logger.info(
+        "ai.quiz_completed | rag_ms=%.1f | total_ms=%.1f | chunks=%d | questions=%d",
+        rag_ms,
+        (time.perf_counter() - total_start) * 1000,
+        len(chunks),
+        len(validated_quiz),
+    )
 
     return {"quiz": validated_quiz}
