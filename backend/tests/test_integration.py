@@ -134,3 +134,43 @@ class BackendIntegrationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['quiz'][0]['answer'], 'Newton')
+
+    def test_save_document_metadata_retries_without_missing_optional_columns(self):
+        from app.services.document_service import save_document_metadata
+
+        calls = []
+
+        class _MockTable:
+            def insert(self, payload):
+                calls.append(dict(payload))
+                self._payload = payload
+                return self
+
+            def execute(self):
+                if 'file_size' in self._payload:
+                    raise Exception(
+                        "{'message': \"Could not find the 'file_size' column of 'documents' in the schema cache\", 'code': 'PGRST204'}"
+                    )
+                if 'total_pages' in self._payload:
+                    raise Exception(
+                        "{'message': \"Could not find the 'total_pages' column of 'documents' in the schema cache\", 'code': 'PGRST204'}"
+                    )
+                return SimpleNamespace(data=[dict(self._payload)])
+
+        mock_supabase = MagicMock()
+        mock_supabase.table.return_value = _MockTable()
+
+        with patch('app.services.document_service.supabase', mock_supabase):
+            saved = save_document_metadata(
+                user_id='user-123',
+                filename='notes.pdf',
+                document_id='doc-1',
+                file_size=1.2,
+                total_pages=10,
+                total_chunks=25,
+            )
+
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn('file_size', saved)
+        self.assertNotIn('total_pages', saved)
+        self.assertEqual(saved['total_chunks'], 25)

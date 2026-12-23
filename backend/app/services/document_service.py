@@ -1,10 +1,26 @@
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
 from app.db.supabase import supabase
 
 logger = logging.getLogger(__name__)
+
+OPTIONAL_DOCUMENT_COLUMNS = ("file_size", "total_pages", "total_chunks")
+
+
+def _extract_missing_optional_column(exc: Exception) -> Optional[str]:
+    message = str(exc)
+    if "PGRST204" not in message and "schema cache" not in message.lower():
+        return None
+    match = re.search(r"Could not find the '([^']+)' column", message)
+    if match and match.group(1) in OPTIONAL_DOCUMENT_COLUMNS:
+        return match.group(1)
+    for col in OPTIONAL_DOCUMENT_COLUMNS:
+        if f"'{col}'" in message:
+            return col
+    return None
 
 
 # ── Save Document Metadata ────────────────────────────────────────
@@ -30,9 +46,23 @@ def save_document_metadata(
     if total_chunks is not None:
         payload["total_chunks"] = total_chunks
 
-    response = supabase.table("documents").insert(payload).execute()
+    response = None
+    for _ in range(len(OPTIONAL_DOCUMENT_COLUMNS) + 1):
+        try:
+            response = supabase.table("documents").insert(payload).execute()
+            break
+        except Exception as exc:
+            missing_col = _extract_missing_optional_column(exc)
+            if missing_col and missing_col in payload:
+                logger.warning(
+                    "Supabase 'documents' table missing optional column '%s'; retrying insert without it",
+                    missing_col,
+                )
+                payload.pop(missing_col, None)
+                continue
+            raise
 
-    if not response.data:
+    if not response or not response.data:
         raise RuntimeError("Failed to save document metadata")
 
     logger.info(f"Document metadata saved: {document_id}")
