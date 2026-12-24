@@ -3,6 +3,7 @@ import axios from "axios";
 export const DEFAULT_TIMEOUT_MS = 30000;
 export const AI_CHAT_TIMEOUT_MS = 45000;
 export const AI_GENERATION_TIMEOUT_MS = 60000;
+export const UPLOAD_TIMEOUT_MS = 120000;
 
 const API = axios.create({
   baseURL: process.env.REACT_APP_API_URL || "http://localhost:8000/api/v1",

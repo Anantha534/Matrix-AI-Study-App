@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { motion } from "framer-motion";
-import API from "../services/api";
+import API, { UPLOAD_TIMEOUT_MS, getApiErrorMessage } from "../services/api";
 
 const PDFUpload = () => {
   const [file, setFile]                 = useState(null);
@@ -46,7 +46,9 @@ const PDFUpload = () => {
       const formData = new FormData();
       formData.append("file", file, file.name);
 
-      const response = await API.post("/upload/pdf", formData);
+      const response = await API.post("/upload/pdf", formData, {
+        timeout: UPLOAD_TIMEOUT_MS,
+      });
 
       setUploadedFiles((prev) => [
         ...prev,
@@ -63,7 +65,7 @@ const PDFUpload = () => {
 
     } catch (error) {
       console.error("Upload error:", error.response?.data || error.message);
-      alert(`Upload failed: ${JSON.stringify(error.response?.data?.detail || error.message)}`);
+      alert(`Upload failed: ${getApiErrorMessage(error, "Please try again.")}`);
     } finally {
       setUploading(false);
     }
