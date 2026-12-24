@@ -86,3 +86,19 @@ Next steps
 
 Next steps
 - Add CI, run integration tests against a test Supabase instance, and harden prompt parsing.
+
+## Matrix AI Study Assistant (Agensi Skill)
+
+In addition to the full **React + FastAPI** Matrix AI Study web application in this repository, a separate, lightweight AI agent skill is published on Agensi:
+
+- **Skill Name:** Matrix AI Study Assistant
+- **Public Listing:** https://www.agensi.io/skills/matrix-ai-study-assistant
+
+### How It Differs from the Web App
+The web application provides a full-stack interface with React, FastAPI, Supabase authentication/storage, ChromaDB retrieval, and Gemini API integration. The Agensi skill is a standalone, reusable skill package designed to be used directly inside AI agent workflows without running the React frontend, FastAPI server, or Supabase backend.
+
+### Core Capabilities
+- **Document-Based Summaries:** Condenses uploaded PDF study material into concise, source-grounded overviews.
+- **Structured Notes:** Organizes key concepts, definitions, formulas/takeaways, and flashcards into reusable study notes.
+- **Practice Quizzes:** Generates multiple-choice questions (with answers and explanations) and short-answer questions from the source document.
+- **Document-Grounded Q&A:** Answers follow-up study questions based on the provided document content and notes when information is not present in the source.
